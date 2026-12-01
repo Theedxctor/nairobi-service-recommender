@@ -1045,15 +1045,20 @@ def _user_id_for(cursor, column, value):
     return row[0] if row else None
 
 
+def _pretty_date(job_date):
+    """'Thu 3 Dec 2026': no leading zero on the day, the same as the web app (#113)."""
+    return f"{job_date.strftime('%a')} {job_date.day} {job_date.strftime('%b %Y')}"
+
+
 def _booking_label(booking):
     slot = booking["time_slot"].replace("_", " ")
     job_date = booking.get("job_date")
-    when = job_date.strftime("%a %d %b %Y") if job_date else booking["day_type"]
+    when = _pretty_date(job_date) if job_date else booking["day_type"]
     return f"booking #{booking['booking_id']} ({booking['service_type']}, {booking['client_area']}, {slot}, {when})"
 
 
 def _when_label(time_slot, job_date):
-    return f"{time_slot.replace('_', ' ')}, {job_date.strftime('%a %d %b %Y')}"
+    return f"{time_slot.replace('_', ' ')}, {_pretty_date(job_date)}"
 
 
 def _status_change_notice(booking, new_status, actor, reason=None):
