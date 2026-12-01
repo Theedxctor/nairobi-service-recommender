@@ -321,3 +321,13 @@ def test_today_the_last_allowed_day_and_weekends_are_accepted(client, db, monday
 def test_undated_booking_label_falls_back_to_the_day_type(client, db):
     _patch(client, "confirmed", "provider", "P0023")
     assert "morning rush, weekday)" in db.notifications[0][1]
+
+
+@pytest.mark.parametrize("job_date, expected", [(date(2026, 12, 3), "Thu 3 Dec 2026"),
+                                                (date(2026, 11, 26), "Thu 26 Nov 2026")])
+def test_notification_dates_match_the_web_app_format(job_date, expected):
+    # The web app shows "Thu 3 Dec 2026"; notifications must not say "Thu 03 Dec 2026" (#113).
+    booking = {"booking_id": 7, "service_type": "plumber", "client_area": "Kilimani",
+               "time_slot": "midday", "job_date": job_date, "day_type": "weekday"}
+    assert api._booking_label(booking).endswith(f"midday, {expected})")
+    assert api._when_label("evening_rush", job_date) == f"evening rush, {expected}"
