@@ -305,6 +305,12 @@ def migrate_provider_availability(conn, data_dir, dry_run=False):
     """
     6. provider_availability:
        References service_providers(provider_id).
+
+       The table has a SERIAL key and no natural unique constraint, so
+       ON CONFLICT cannot detect a repeat load. Instead, a provider's CSV
+       schedule is loaded only if that provider has no availability rows
+       yet. Re-running the script then adds nothing, and a schedule a
+       provider has since edited in the app is left as it is (#111).
     """
     df = pd.read_csv(data_dir / "provider_availability.csv")
     print(f"\n[6/7] provider_availability: Preparing {len(df)} records...")
@@ -319,8 +325,17 @@ def migrate_provider_availability(conn, data_dir, dry_run=False):
     """
 
     cursor = conn.cursor()
+    # Read once, before inserting: checking per row would see this run's own
+    # first insert for a provider and skip the rest of that provider's slots.
+    cursor.execute("SELECT DISTINCT provider_id FROM provider_availability;")
+    providers_with_schedule = {r[0] for r in cursor.fetchall()}
+
     inserted = 0
+    skipped = 0
     for _, row in df.iterrows():
+        if str(row["provider_id"]).strip() in providers_with_schedule:
+            skipped += 1
+            continue
         cursor.execute(
             insert_sql,
             (
@@ -334,6 +349,8 @@ def migrate_provider_availability(conn, data_dir, dry_run=False):
     conn.commit()
     cursor.close()
     print(f"      Successfully inserted {inserted} rows into provider_availability.")
+    if skipped:
+        print(f"      Skipped {skipped} rows for providers that already have a schedule.")
     return inserted
 
 
@@ -342,6 +359,11 @@ def migrate_historical_bookings(conn, data_dir, dry_run=False):
     7. historical_bookings:
        References clients, service_providers, and nairobi_areas.
        Maps client_area and provider_area names to area_id.
+
+       The table has a SERIAL key, so ON CONFLICT cannot detect a repeat
+       load. The application never writes here (DR-05) and the load commits
+       once at the end, so a non-empty table means the CSV is already loaded
+       in full: the step is skipped. Use --reset to reload it (#111).
     """
     df_areas = pd.read_csv(data_dir / "nairobi_areas.csv")
     area_name_to_id = {row["area_name"].strip().lower(): str(row["area_id"]).strip() for _, row in df_areas.iterrows()}
@@ -352,6 +374,13 @@ def migrate_historical_bookings(conn, data_dir, dry_run=False):
     if dry_run:
         print(f"      [DRY RUN] Would insert {len(df)} rows into historical_bookings.")
         return len(df)
+
+    with conn.cursor() as check:
+        check.execute("SELECT COUNT(*) FROM historical_bookings;")
+        existing = check.fetchone()[0]
+    if existing:
+        print(f"      Skipped: historical_bookings already holds {existing} rows. Use --reset to reload.")
+        return 0
 
     insert_sql = """
         INSERT INTO historical_bookings (
@@ -436,7 +465,7 @@ def main():
     parser.add_argument(
         "--reset",
         action="store_true",
-        help="Truncate all 7 tables (RESTART IDENTITY CASCADE) before migrating, to avoid duplicate rows on re-run.",
+        help="Truncate all 7 tables (RESTART IDENTITY CASCADE) and reload them from the CSVs. Not needed to re-run safely: a plain re-run adds no duplicate rows.",
     )
     args = parser.parse_args()
 
